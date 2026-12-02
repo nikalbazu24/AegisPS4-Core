@@ -58,6 +58,9 @@ u64 PS4_SYSV_ABI sceKernelGetCpuFrequency() {
 }
 
 u64 PS4_SYSV_ABI sceKernelGetProcessTime() {
+    if (!clock) {
+        return 0;
+    }
     // TODO: this timer should support suspends, so initial ptc needs to be updated on wake up
     return clock->GetTimeUS(initial_host_uptime);
 }
@@ -71,6 +74,9 @@ u64 PS4_SYSV_ABI sceKernelGetProcessTimeCounterFrequency() {
 }
 
 u64 PS4_SYSV_ABI sceKernelReadTsc() {
+    if (!clock) {
+        return 0;
+    }
 #ifdef __SIZEOF_INT128__
     const auto product = static_cast<unsigned __int128>(clock->GetUptime()) *
                          static_cast<unsigned __int128>(Core::GetGuestTscMultiplier());
