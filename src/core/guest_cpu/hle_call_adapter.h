@@ -5,9 +5,11 @@
 #include "guest_cpu.h"
 
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -297,9 +299,20 @@ private:
 
 class UnsupportedHleCallAdapter final : public HleCallAdapter {
 public:
-    HleCallResult Invoke(HleCallFrame&) const override {
-        return HleCallFailure{ENOSYS, Name()};
+    HleCallResult Invoke(HleCallFrame& frame) const override {
+        // Match desktop shadPS4 AeroLib::GetStub() behavior: log once and return 0 (ORBIS_OK /
+        // nullptr) instead of -ENOSYS (0xffffffffffffffda), which crashes PS4 libc.prx when
+        // dereferencing pointer-returning stubs like sceKernelGetSanitizerNewReplaceExternal().
+        if (!logged.exchange(true, std::memory_order_relaxed)) {
+            std::fprintf(stderr, "[Core.Linker] <Warning> FEX stubbed HLE %.*s returning 0\n",
+                         static_cast<int>(Name().size()), Name().data());
+        }
+        frame.gpr[0] = 0;
+        return true;
     }
+
+private:
+    mutable std::atomic<bool> logged{false};
 };
 
 } // namespace detail
