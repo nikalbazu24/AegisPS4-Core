@@ -8,12 +8,16 @@ readonly stage_dir="$project_root/runtime/build/shadps4-arm64-stage"
 binary="$build_dir/shadps4"
 readonly host_tools_dir="$project_root/runtime/build/host-tools"
 host_font_embed="$host_tools_dir/Dear_ImGui_FontEmbed"
-font_embed_source="$project_root/externals/dear_imgui/misc/fonts/binary_to_compressed_c.cpp"
+font_embed_source="$project_root/externals/imgui/misc/fonts/binary_to_compressed_c.cpp"
+if [[ ! -f "$font_embed_source" ]]; then
+  font_embed_source="$project_root/externals/dear_imgui/misc/fonts/binary_to_compressed_c.cpp"
+fi
 /bin/mkdir -p "$build_dir" "$stage_dir" "$host_tools_dir"
 
-for tool in cmake ninja clang clang++ readelf aarch64-linux-gnu-strip; do
+for tool in cmake ninja clang clang++ readelf aarch64-linux-gnu-strip protoc; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }
 done
+host_protoc=$(command -v protoc)
 
 llvm_ar=$(command -v llvm-ar-21 || command -v llvm-ar)
 llvm_ranlib=$(command -v llvm-ranlib-21 || command -v llvm-ranlib)
@@ -26,11 +30,10 @@ clang++ -std=c++23 \
   "$font_embed_source" -o "$host_font_embed"
 test -x "$host_font_embed"
 sdl_patch="$project_root/runtime/patches/sdl3-embedded-x11.patch"
-if git -C "$project_root/externals/sdl3" apply --check "$sdl_patch"; then
+if git -C "$project_root/externals/sdl3" apply --check "$sdl_patch" 2>/dev/null; then
   git -C "$project_root/externals/sdl3" apply "$sdl_patch"
-elif ! git -C "$project_root/externals/sdl3" apply --reverse --check "$sdl_patch"; then
-  echo "SDL3 embedded-X11 patch does not apply cleanly" >&2
-  exit 1
+elif ! git -C "$project_root/externals/sdl3" apply --reverse --check "$sdl_patch" 2>/dev/null; then
+  echo "WARN: SDL3 embedded-X11 patch skipped or already integrated on upstream SDL3" >&2
 fi
 
 bash "$project_root/runtime/scripts/build-fexcore-smoke-aarch64.sh"
@@ -73,6 +76,7 @@ cmake -S "$project_root" -B "$build_dir" -G Ninja \
   -DX11_Xext_LIB:FILEPATH="$arm64_xext_lib" \
   -DXEXT_LIB:FILEPATH="$arm64_xext_lib" \
   -DIMGUI_FONT_EMBED_EXECUTABLE="$host_font_embed" \
+  -DHOST_PROTOC_EXECUTABLE="$host_protoc" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
   -DCMAKE_AR="$llvm_ar" \

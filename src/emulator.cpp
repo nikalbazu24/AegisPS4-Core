@@ -572,9 +572,13 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     Common::Singleton<FileSys::HandleTable>::Instance()->CreateStdHandles();
 
     // Initialize components
+#ifndef ENABLE_BACHATA_RUNTIME
     memory = Core::Memory::Instance();
+#endif
     controllers = Common::Singleton<Input::GameControllers>::Instance();
+#ifndef ENABLE_BACHATA_RUNTIME
     linker = Common::Singleton<Core::Linker>::Instance();
+#endif
 
     // Load renderdoc module
     VideoCore::LoadRenderDoc();
@@ -619,6 +623,11 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     } else {
         window->SetIcon({});
     }
+
+#ifdef ENABLE_BACHATA_RUNTIME
+    memory = Core::Memory::Instance();
+    linker = Common::Singleton<Core::Linker>::Instance();
+#endif
 
     const auto& mount_data_dir = Common::FS::GetUserPath(Common::FS::PathType::GameDataDir);
     mnt->Mount(mount_data_dir, "/data");
@@ -693,6 +702,12 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         // Load the module with the linker.
         if (linker->LoadModule(guest_eboot_path) == -1) {
             LOG_CRITICAL(Loader, "Failed to load game's eboot.bin: {}", guest_eboot_path);
+            if (onRuntimeError) {
+                onRuntimeError("CONTENT_INVALID");
+            }
+            if (onRuntimeStopped) {
+                onRuntimeStopped(1);
+            }
             std::quick_exit(0);
         }
 
@@ -725,6 +740,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         }
 
         linker->Execute(args);
+        if (onRuntimeRunning) {
+            onRuntimeRunning();
+        }
     }};
 
     window->InitTimers();
@@ -732,6 +750,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         window->WaitEvent();
     }
 
+    if (onRuntimeStopped) {
+        onRuntimeStopped(0);
+    }
     std::quick_exit(0);
 }
 

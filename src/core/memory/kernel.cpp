@@ -114,6 +114,7 @@ bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
 
 s32 MemoryManager::MapDirectMemory(VAddr* out_addr, u64 size, DmemMemoryType mtype, MemoryProt prot,
                                    MemoryMapFlags flags, PAddr phys_addr, u32 alignment_shift) {
+    const auto mapping_mutation = mapping_generation.BeginMutation();
     return dmem.MapDirectMemory(vm_map, out_addr, size, mtype, prot, flags, phys_addr,
                                 alignment_shift);
 }
@@ -124,6 +125,7 @@ s32 MemoryManager::PoolMap(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mt
     }
 
     std::shared_lock lk{vm_map.lock};
+    const auto mapping_mutation = mapping_generation.BeginMutation();
 
     auto [entry, found] = vm_map.LookupEntryReadOnly(virtual_addr);
     if (!found || !entry->IsBlockpool() || virtual_addr + size > entry->end) {
@@ -148,6 +150,7 @@ s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
     }
 
     std::shared_lock lk{vm_map.lock};
+    const auto mapping_mutation = mapping_generation.BeginMutation();
 
     auto [entry, found] = vm_map.LookupEntryReadOnly(virtual_addr);
     if (!found || !entry->IsBlockpool() || virtual_addr + size > entry->end) {
@@ -167,6 +170,7 @@ s32 MemoryManager::PoolUnmap(VAddr virtual_addr, u64 size) {
 
 s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryMapFlags flags,
                              s32 fd, u64 offset, std::string_view name) {
+    const auto mapping_mutation = mapping_generation.BeginMutation();
     if (True(flags & MemoryMapFlags::Sanitizer) && !EmulatorSettings.IsDevKit()) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
@@ -355,13 +359,14 @@ s32 MemoryManager::MapMemory(VAddr* out_addr, u64 size, MemoryProt prot, MemoryM
 
 s32 MemoryManager::UnmapMemory(VAddr addr, u64 size) {
     std::scoped_lock lk{vm_map.lock};
+    const auto mapping_mutation = mapping_generation.BeginMutation();
     size = Common::AlignUpPow2((addr & (PAGE_SIZE - 1)) + size, PAGE_SIZE);
     addr = Common::AlignDownPow2(addr, PAGE_SIZE);
     return vm_map.Delete(addr, addr + size);
 }
 
 s32 MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end, u32* out_prot,
-                                   VmEntryFlags* out_eflags) {
+                                   VmEntryFlags* out_eflags, u64* out_generation) {
     addr = Common::AlignDownPow2(addr, PAGE_SIZE);
     if (addr > vm_map.MaxOffset()) {
         return ORBIS_KERNEL_ERROR_EINVAL;
@@ -372,6 +377,9 @@ s32 MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end,
     auto [entry, found] = vm_map.LookupEntryReadOnly(addr);
     if (!found) {
         return ORBIS_KERNEL_ERROR_EACCES;
+    }
+    if (out_generation != nullptr) {
+        *out_generation = mapping_generation.Load();
     }
 
     VAddr start, end;
@@ -406,7 +414,39 @@ s32 MemoryManager::QueryProtection(VAddr addr, VAddr* out_start, VAddr* out_end,
     return ORBIS_OK;
 }
 
+s32 MemoryManager::SealGuestExecutable(VAddr addr, u64 size) {
+    if (size == 0) {
+        return ORBIS_OK;
+    }
+
+    std::scoped_lock lk{vm_map.lock};
+    if (!IsValidMapping(addr, size) || addr > std::numeric_limits<VAddr>::max() - size) {
+        return ORBIS_KERNEL_ERROR_EACCES;
+    }
+
+    const auto end = addr + size;
+    auto cursor = addr;
+    while (cursor < end) {
+        auto [entry, found] = vm_map.LookupEntryReadOnly(cursor);
+        if (!found || entry->start > cursor || entry->max_protection == MemoryProt::NoAccess) {
+            return ORBIS_KERNEL_ERROR_EACCES;
+        }
+        const auto eff_prot = entry->max_protection & entry->protection;
+        if (False(eff_prot & MemoryProt::CpuExec) || True(eff_prot & MemoryProt::CpuWrite)) {
+            return ORBIS_KERNEL_ERROR_EACCES;
+        }
+        if (entry->end <= cursor) {
+            return ORBIS_KERNEL_ERROR_EACCES;
+        }
+        cursor = std::min(end, entry->end);
+    }
+
+    impl.Protect(addr, size, MemoryPermission::Read | MemoryPermission::Execute);
+    return ORBIS_OK;
+}
+
 s32 MemoryManager::Protect(VAddr start, u64 size, MemoryProt new_prot) {
+    const auto mapping_mutation = mapping_generation.BeginMutation();
     size = Common::AlignUpPow2((start & (PAGE_SIZE - 1)) + size, PAGE_SIZE);
     start = Common::AlignDownPow2(start, PAGE_SIZE);
     s32 result = vm_map.Protect(dmem, start, start + size, new_prot, 0);
@@ -418,6 +458,7 @@ s32 MemoryManager::Protect(VAddr start, u64 size, MemoryProt new_prot) {
 
 s32 MemoryManager::ProtectType(VAddr start, u64 size, DmemMemoryType new_mtype,
                                MemoryProt new_prot) {
+    const auto mapping_mutation = mapping_generation.BeginMutation();
     if (new_mtype > DmemMemoryType::WbGarlic || new_mtype < DmemMemoryType::WbOnion) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }

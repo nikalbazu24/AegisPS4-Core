@@ -40,7 +40,21 @@ cmake_dependent_option(ENABLE_SYSTEM_VULKAN "Enable the system Vulkan driver" OF
 option(ENABLE_DISCORD_RPC "Enable the Discord RPC integration" ON)
 option(ENABLE_UPDATER "Enables the options to updater" ON)
 option(ENABLE_TESTS "Build unit tests (requires GTest)" OFF)
+option(ENABLE_BACHATA_RUNTIME "Build Android-container runtime mode" OFF)
 option(ENABLE_SYSTEM_LIBRARIES "Enable building against system libraries" OFF)
+option(ENABLE_FEX_GUEST_CPU "Build the native ARM64 FEXCore guest CPU backend" OFF)
+option(ENABLE_USERFAULTFD "Enable userfaultfd memory tracking on Linux" OFF)
+set(FEXCORE_GUEST_CPU_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/sources/fex" CACHE PATH
+    "Checked-out FEX source directory for the FEXCore guest CPU backend")
+set(FEXCORE_GUEST_CPU_BUILD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/build/fexcore-smoke-build" CACHE PATH
+    "AArch64 FEXCore build directory for the FEXCore guest CPU backend")
+set(HOST_PROTOC_EXECUTABLE "" CACHE FILEPATH
+    "Host protoc executable used when cross-compiling shadNet protobuf sources")
+
+if (ENABLE_BACHATA_RUNTIME)
+    set(ENABLE_DISCORD_RPC OFF)
+    set(ENABLE_UPDATER OFF)
+endif()
 
 # First, determine whether to use CMAKE_OSX_ARCHITECTURES or CMAKE_SYSTEM_PROCESSOR.
 if (APPLE AND CMAKE_OSX_ARCHITECTURES)
@@ -64,6 +78,31 @@ if (ARCHITECTURE STREQUAL "x86_64")
     # Target x86-64-v3 CPU architecture as this is a good balance between supporting performance critical
     # instructions like AVX2 and maintaining support for older CPUs.
     add_compile_options(-march=x86-64-v3)
+endif()
+
+if (ENABLE_FEX_GUEST_CPU)
+    if (NOT ARCHITECTURE STREQUAL "arm64")
+        message(FATAL_ERROR "ENABLE_FEX_GUEST_CPU requires an ARM64 shadPS4 host")
+    endif()
+    set(FEXCORE_GUEST_CPU_LIBRARIES
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/FEXCore/Source/libFEXCore.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/Source/Common/libCommon.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/Source/Tools/CommonTools/libCommonTools.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/FEXCore/Source/libJemallocLibs.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/Source/Common/cpp-optparse/libcpp-optparse.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/External/tiny-json/libtiny-json.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/FEXCore/Source/libFEXCore_Base.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/External/fmt/libfmt.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/External/xxhash/cmake_unofficial/libxxhash.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/External/cephes/libcephes_128bit.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/External/SoftFloat-3e/libsoftfloat_3e.a"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/External/rpmalloc/librpmalloc.a"
+    )
+    foreach(fex_library IN LISTS FEXCORE_GUEST_CPU_LIBRARIES)
+        if (NOT EXISTS "${fex_library}")
+            message(FATAL_ERROR "FEXCore guest CPU library is missing: ${fex_library}. Run runtime/scripts/build-fexcore-smoke-aarch64.sh first.")
+        endif()
+    endforeach()
 endif()
 
 cmake_host_system_information(RESULT PROC_INFO QUERY PROCESSOR_DESCRIPTION)
@@ -310,6 +349,7 @@ set(AUDIO_LIB src/core/libraries/audio/audioin.cpp
               src/core/libraries/audio/audioout_mastering.h
               src/core/libraries/audio/sdl_audio_out.cpp
               src/core/libraries/audio/openal_audio_out.cpp
+              src/core/libraries/audio/bachata_audio_out.cpp
               src/core/libraries/audio/openal_manager.h
               src/core/libraries/ngs2/ngs2.cpp
               src/core/libraries/ngs2/ngs2.h
@@ -882,6 +922,17 @@ set(COMMON src/common/logging/classes.cpp
            src/common/number_utils.cpp
            src/common/memory_patcher.h
            src/common/memory_patcher.cpp
+           src/common/crash_reporter.h
+           src/common/crash_reporter.cpp
+           src/common/patch_repository.h
+           src/common/patch_repository.cpp
+           src/common/patch_session.h
+           src/common/patch_session.cpp
+           src/common/patch_state.h
+           src/common/patch_state.cpp
+           src/common/patch_preset.h
+           src/common/patch_preset.cpp
+           src/common/sha256.h
            src/common/multi_level_page_table.h
            ${CMAKE_CURRENT_BINARY_DIR}/src/common/scm_rev.cpp
            src/common/scm_rev.h
@@ -1058,6 +1109,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/user_manager.h
          src/core/user_settings.cpp
          src/core/user_settings.h
+         src/core/guest_cpu/guest_cpu.cpp
+         src/core/guest_cpu/guest_cpu.h
          ${NET_CORE}
          ${NET_LIB}
 )
@@ -1067,6 +1120,20 @@ if (ARCHITECTURE STREQUAL "x86_64")
              src/core/cpu_patches.cpp
              src/core/cpu_patches.h
              ${FIBER_LIB})
+endif()
+
+if (ENABLE_FEX_GUEST_CPU)
+    list(APPEND CORE
+        src/core/fex/fex_guest_engine.cpp
+        src/core/fex/fex_guest_engine.h
+        src/core/guest_cpu/fex_guest_cpu.cpp
+        src/core/guest_cpu/fex_guest_cpu.h
+        src/core/guest_cpu/fex_hle_bridge.cpp
+        src/core/guest_cpu/fex_hle_bridge.h
+        src/core/guest_cpu/guest_callback.h
+        src/core/guest_cpu/hle_call_adapter.cpp
+        src/core/guest_cpu/hle_call_adapter.h
+    )
 endif()
 
 set(SHADER_RECOMPILER src/shader_recompiler/profile.h
@@ -1340,11 +1407,19 @@ set(EMULATOR src/emulator.cpp
 # shadNet protobuf generation
 set(SHADNET_PROTO_OUT "${CMAKE_CURRENT_BINARY_DIR}/shadnet_proto_gen")
 file(MAKE_DIRECTORY "${SHADNET_PROTO_OUT}")
+if (CMAKE_CROSSCOMPILING)
+    if (HOST_PROTOC_EXECUTABLE STREQUAL "")
+        find_program(HOST_PROTOC_EXECUTABLE protoc REQUIRED)
+    endif()
+    set(SHADNET_PROTOC_CMD "${HOST_PROTOC_EXECUTABLE}")
+else()
+    set(SHADNET_PROTOC_CMD protobuf::protoc)
+endif()
 add_custom_command(
     OUTPUT
         "${SHADNET_PROTO_OUT}/shadnet.pb.cc"
         "${SHADNET_PROTO_OUT}/shadnet.pb.h"
-    COMMAND protobuf::protoc
+    COMMAND ${SHADNET_PROTOC_CMD}
         "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/src/shadnet"
         "--cpp_out=${SHADNET_PROTO_OUT}"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/shadnet/shadnet.proto"
@@ -1383,6 +1458,16 @@ add_executable(shadps4
     src/sdl_window.cpp
 )
 
+if (ENABLE_BACHATA_RUNTIME)
+    target_compile_definitions(shadps4 PRIVATE ENABLE_BACHATA_RUNTIME)
+    target_sources(shadps4 PRIVATE
+        src/platform/bachata/runtime_client.cpp
+        src/platform/bachata/controller_snapshot.cpp
+        src/platform/bachata/audio_transport.cpp
+        src/platform/bachata/runtime_client.h
+    )
+endif()
+
 create_target_directory_groups(shadps4)
 
 target_link_libraries(shadps4 PRIVATE spdlog::spdlog)
@@ -1395,6 +1480,43 @@ target_link_libraries(shadps4 PRIVATE ZArchive::zarchive)
 target_link_libraries(shadps4 PRIVATE zstd::libzstd)
 target_include_directories(shadps4 PRIVATE "${SHADNET_PROTO_OUT}")
 
+if (ENABLE_FEX_GUEST_CPU)
+    target_compile_definitions(shadps4 PRIVATE SHADPS4_ENABLE_FEX_GUEST_CPU=1)
+    target_include_directories(shadps4 PRIVATE
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/Source"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/Source"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/generated"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/Source/Tools/CommonTools"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/FEXCore/Source"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/FEXCore/include"
+        "${FEXCORE_GUEST_CPU_BUILD_DIR}/include"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/unordered_dense/include"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/fmt/include"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/xxhash/cmake_unofficial/.."
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/FEXHeaderUtils/."
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/CodeEmitter/."
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/cephes/include"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/SoftFloat-3e/include"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/SoftFloat-3e/include/SoftFloat-3e"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/Source/Common/cpp-optparse"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/tiny-json"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/range-v3/include"
+        "${FEXCORE_GUEST_CPU_SOURCE_DIR}/External/rpmalloc"
+    )
+    target_compile_definitions(shadps4 PRIVATE
+        FEXCORE_HAS_PRESERVE_ALL_ATTR=1
+        FEX_DISABLE_TELEMETRY=1
+        FEX_HAS_PRESERVE_ALL_ATTR=1
+    )
+    target_compile_options(shadps4 PRIVATE
+        "-DFEXCORE_PRESERVE_ALL_ATTR=__attribute__((preserve_all))"
+        "-DFEX_PRESERVE_ALL_ATTR=__attribute__((preserve_all))"
+    )
+    target_link_libraries(shadps4 PRIVATE ${FEXCORE_GUEST_CPU_LIBRARIES} pthread dl)
+endif()
+
 if (${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")
     target_link_libraries(shadps4 PRIVATE "/usr/lib/libusb.so")
     target_link_libraries(shadps4 PRIVATE "/usr/local/lib/libuuid.so")
@@ -1403,6 +1525,7 @@ else()
 endif()
 
 target_compile_definitions(shadps4 PRIVATE IMGUI_USER_CONFIG="imgui/imgui_config.h")
+target_include_directories(Dear_ImGui PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(Dear_ImGui PRIVATE IMGUI_USER_CONFIG="${PROJECT_SOURCE_DIR}/src/imgui/imgui_config.h")
 
 if (ENABLE_DISCORD_RPC)
@@ -1410,6 +1533,9 @@ if (ENABLE_DISCORD_RPC)
 endif()
 
 if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
+    if (ENABLE_USERFAULTFD)
+        target_compile_definitions(shadps4 PRIVATE ENABLE_USERFAULTFD)
+    endif()
     target_link_libraries(shadps4 PRIVATE uuid)
 endif()
 

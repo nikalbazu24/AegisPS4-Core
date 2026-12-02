@@ -18,6 +18,7 @@
 #include "core/memory/dmem_map.h"
 #include "core/memory/flexible_pool.h"
 #include "core/memory/vm_map.h"
+#include "core/memory_map_generation.h"
 
 namespace Vulkan {
 class Rasterizer;
@@ -125,7 +126,13 @@ public:
     s32 PoolUnmap(VAddr virtual_addr, u64 size);
 
     s32 QueryProtection(VAddr addr, VAddr* start, VAddr* end, u32* prot,
-                        VmEntryFlags* eflags = nullptr);
+                        VmEntryFlags* eflags = nullptr, u64* generation = nullptr);
+
+    [[nodiscard]] u64 MappingGeneration() const {
+        return mapping_generation.Load();
+    }
+
+    s32 SealGuestExecutable(VAddr addr, u64 size);
 
     s32 Protect(VAddr start, u64 size, MemoryProt new_prot);
 
@@ -147,6 +154,7 @@ private:
     std::mutex vnode_mutex;
     std::unordered_map<std::string, std::weak_ptr<VmObject>> vnode_objects;
     Vulkan::Rasterizer* rasterizer;
+    MemoryMapGeneration mapping_generation{};
     u64 total_direct_size{};
     u64 total_flexible_size{};
     s32 sdk_version{};
