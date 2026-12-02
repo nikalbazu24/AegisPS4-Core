@@ -7,6 +7,9 @@
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "libc_internal.h"
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+#include "libc_internal_cxa.h"
+#endif
 #include "libc_internal_io.h"
 #include "libc_internal_math.h"
 #include "libc_internal_memory.h"
@@ -23,5 +26,14 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     RegisterlibSceLibcInternalIo(sym);
     RegisterlibSceLibcInternalThreads(sym);
 }
+
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+void ForceRegisterLib(Core::Loader::SymbolsResolver* sym) {
+    RegisterFexLibcMemoryAliases(sym);
+    RegisterFexLibcMathAliases(sym);
+    RegisterFexLibcStrAliases(sym);
+    RegisterFexLibcCxaAliases(sym);
+}
+#endif
 
 } // namespace Libraries::LibcInternal

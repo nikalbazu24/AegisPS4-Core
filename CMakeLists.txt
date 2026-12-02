@@ -577,6 +577,8 @@ set(VIDEOOUT_LIB src/core/libraries/videoout/buffer.h
 
 set(HLE_LIBC_INTERNAL_LIB src/core/libraries/libc_internal/libc_internal.cpp
                  src/core/libraries/libc_internal/libc_internal.h
+                 src/core/libraries/libc_internal/libc_internal_cxa.cpp
+                 src/core/libraries/libc_internal/libc_internal_cxa.h
                  src/core/libraries/libc_internal/libc_internal_io.cpp
                  src/core/libraries/libc_internal/libc_internal_io.h
                  src/core/libraries/libc_internal/libc_internal_memory.cpp

@@ -7,6 +7,10 @@
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
 #include "core/libraries/kernel/threads/exception.h"
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+#include "core/fex/fex_guest_engine.h"
+#include "core/guest_cpu/guest_callback.h"
+#endif
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/libraries/libs.h"
 #include "core/signals.h"
@@ -102,6 +106,10 @@ Ucontext::Ucontext(siginfo_t const* inf, ucontext_t* raw_context) {
     uc_mcontext.mc_rip = regs[REG_RIP];
     uc_mcontext.mc_addr = reinterpret_cast<uint64_t>(inf->si_addr);
 #endif
+#elif defined(ARCH_ARM64) && defined(__linux__)
+    uc_mcontext.mc_rip = raw_context->uc_mcontext.pc;
+    uc_mcontext.mc_rsp = raw_context->uc_mcontext.sp;
+    uc_mcontext.mc_addr = reinterpret_cast<uint64_t>(inf->si_addr);
 #else
 #error "ucontext_t conversion not implemented for current architecture."
 #endif
@@ -225,6 +233,8 @@ void Ucontext::SyncHostFromGuest() {
     // regs[REG_CSGSFS] |= (greg_t{uc_mcontext.mc_gs} << 16);
     regs[REG_RIP] = uc_mcontext.mc_rip;
 #endif
+#elif defined(ARCH_ARM64) && defined(__linux__)
+    // FEXCore manages guest x86-64 register state on ARM64 via DeliverGuestOrbisSignal.
 #else
 #error "ucontext_t conversion not implemented for current architecture."
 #endif
@@ -568,6 +578,13 @@ void PS4_SYSV_ABI sceCallbackHandler(int sig, Siginfo* info, Ucontext* context) 
     if (!cb) {
         UNREACHABLE(); // should be impossible unless race conditions perhaps
     }
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (Core::GuestCpu::IsGuestFunctionAddress(reinterpret_cast<const void*>(cb))) {
+        Core::Fex::DeliverGuestOrbisSignal(sig, nullptr, nullptr,
+                                           reinterpret_cast<std::uintptr_t>(cb));
+        return;
+    }
+#endif
     cb(sig, context);
 }
 

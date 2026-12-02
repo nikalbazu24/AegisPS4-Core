@@ -15,6 +15,10 @@
 #endif
 #endif
 #include "core/debug_state.h"
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+#include "core/fex/fex_guest_engine.h"
+#include "core/guest_cpu/guest_callback.h"
+#endif
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/posix_error.h"
@@ -25,10 +29,10 @@
 #include "core/memory/kernel.h"
 #include "core/signals.h"
 
-#if defined(ARCH_X86_64) || defined(__arm64__) || defined(__aarch64__)
+#if defined(ARCH_X86_64) || ((defined(__arm64__) || defined(__aarch64__)) && !defined(SHADPS4_ENABLE_FEX_GUEST_CPU))
 extern "C" void* PS4_SYSV_ABI _runOnAnotherStack(void* arg, void* func,
                                                  void* stackb) asm("_runOnAnotherStack");
-#else
+#elif !defined(SHADPS4_ENABLE_FEX_GUEST_CPU)
 void* PS4_SYSV_ABI _runOnAnotherStack(void* arg, void* func, void* stackb) {
     UNREACHABLE_MSG("_runOnAnotherStack not implemented on target architecture.");
 }
@@ -108,13 +112,31 @@ void PS4_SYSV_ABI posix_pthread_exit(void* status) {
     while (curthread->cleanup != nullptr) {
         PthreadCleanup* old = curthread->cleanup;
         curthread->cleanup = old->prev;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+        if (Core::GuestCpu::IsGuestFunctionAddress(reinterpret_cast<const void*>(old->routine))) {
+            Core::GuestCpu::RunGuestFunctionOrAbort(reinterpret_cast<void*>(old->routine),
+                                                    "pthread cleanup", old->routine_arg);
+        } else {
+            old->routine(old->routine_arg);
+        }
+#else
         old->routine(old->routine_arg);
+#endif
         if (old->onheap) {
             delete old;
         }
     }
     if (ThreadDtors) {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+        if (Core::GuestCpu::IsGuestFunctionAddress(reinterpret_cast<const void*>(ThreadDtors))) {
+            Core::GuestCpu::RunGuestFunctionOrAbort(reinterpret_cast<void*>(ThreadDtors),
+                                                    "pthread thread dtors");
+        } else {
+            (ThreadDtors)();
+        }
+#else
         (ThreadDtors)();
+#endif
     }
     ExitThread();
 }
@@ -283,7 +305,21 @@ static void* RunThread(void* arg) {
     /* Run the current thread's start routine with argument: */
     auto* const stack =
         (void*)(((size_t)curthread->attr.stackaddr_attr + curthread->attr.stacksize_attr) & (~15));
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    void* ret{};
+    if (Core::GuestCpu::IsGuestFunctionAddress(
+            reinterpret_cast<const void*>(curthread->start_routine))) {
+        const std::array<u64, 1> start_arguments{reinterpret_cast<u64>(curthread->arg)};
+        const auto guest_result = Core::GuestCpu::RunGuestFunctionOrAbort(
+            reinterpret_cast<void*>(curthread->start_routine), start_arguments, "pthread start",
+            reinterpret_cast<VAddr>(stack));
+        ret = reinterpret_cast<void*>(guest_result);
+    } else {
+        ret = curthread->start_routine(curthread->arg);
+    }
+#else
     void* ret = _runOnAnotherStack(curthread->arg, (void*)curthread->start_routine, stack);
+#endif
 
     /* Remove thread from tracking */
     DebugState.RemoveCurrentThreadFromGuestList();
@@ -474,7 +510,16 @@ int PS4_SYSV_ABI posix_pthread_once(PthreadOnce* once_control,
     cup.onheap = 0;
     cup.prev = g_curthread->cleanup;
     g_curthread->cleanup = &cup;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (Core::GuestCpu::IsGuestFunctionAddress(reinterpret_cast<const void*>(init_routine))) {
+        Core::GuestCpu::RunGuestFunctionOrAbort(reinterpret_cast<void*>(init_routine),
+                                                "pthread once");
+    } else {
+        init_routine();
+    }
+#else
     init_routine();
+#endif
     g_curthread->cleanup = cup.prev;
 
     auto state = PthreadOnceState::InProgress;
@@ -1034,12 +1079,32 @@ static void PS4_SYSV_ABI CallbackWrapper(void* arg) {
     if (a.action->sa_flags & POSIX_SA_SIGINFO) {
         auto sigaction_handler = a.action->__sigaction_handler.sigaction;
         if (sigaction_handler != nullptr) {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+            if (Core::GuestCpu::IsGuestFunctionAddress(
+                    reinterpret_cast<const void*>(sigaction_handler))) {
+                Core::Fex::DeliverGuestOrbisSignal(
+                    a.sig, nullptr, nullptr, reinterpret_cast<std::uintptr_t>(sigaction_handler));
+            } else {
+                sigaction_handler(a.sig, a.info, a.context);
+            }
+#else
             sigaction_handler(a.sig, a.info, a.context);
+#endif
         }
     } else {
         auto signal_handler = a.action->__sigaction_handler.handler;
         if (signal_handler != nullptr) {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+            if (Core::GuestCpu::IsGuestFunctionAddress(
+                    reinterpret_cast<const void*>(signal_handler))) {
+                Core::Fex::DeliverGuestOrbisSignal(
+                    a.sig, nullptr, nullptr, reinterpret_cast<std::uintptr_t>(signal_handler));
+            } else {
+                signal_handler(a.sig);
+            }
+#else
             signal_handler(a.sig);
+#endif
         }
     }
 }
@@ -1084,6 +1149,7 @@ bool Pthread::DispatchSignal(s32 sig, Siginfo* info, Ucontext* context) {
 
     WrapperArgs arg{this, &action, sig, info, context};
 
+#ifndef SHADPS4_ENABLE_FEX_GUEST_CPU
     if ((action.sa_flags & POSIX_SA_ONSTACK) && !(SigAltStack().ss_flags & POSIX_SS_DISABLE) &&
         !(SigAltStack().ss_flags & POSIX_SS_ONSTACK)) {
         SigAltStack().ss_flags |= POSIX_SS_ONSTACK;
@@ -1093,7 +1159,9 @@ bool Pthread::DispatchSignal(s32 sig, Siginfo* info, Ucontext* context) {
         _runOnAnotherStack(&arg, reinterpret_cast<void*>(CallbackWrapper), stack);
 
         SigAltStack().ss_flags &= ~POSIX_SS_ONSTACK;
-    } else {
+    } else
+#endif
+    {
         CallbackWrapper(&arg);
     }
 

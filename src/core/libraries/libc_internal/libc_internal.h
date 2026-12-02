@@ -15,4 +15,7 @@ namespace Libraries::LibcInternal {
 // so everything is just in the .cpp file
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+void ForceRegisterLib(Core::Loader::SymbolsResolver* sym);
+#endif
 } // namespace Libraries::LibcInternal

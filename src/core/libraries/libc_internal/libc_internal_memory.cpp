@@ -394,4 +394,12 @@ void RegisterlibSceLibcInternalMemory(Core::Loader::SymbolsResolver* sym) {
                  sceLibcMspaceIsHeapEmpty);
 }
 
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+void RegisterFexLibcMemoryAliases(Core::Loader::SymbolsResolver* sym) {
+    LIB_FUNCTION("Q3VBxCXhUHs", "libc", 1, "libc", internal_memcpy);
+    LIB_FUNCTION("8zTFvBIAIN8", "libc", 1, "libc", internal_memset);
+    LIB_FUNCTION("DfivPArhucg", "libc", 1, "libc", internal_memcmp);
+}
+#endif
+
 } // namespace Libraries::LibcInternal
