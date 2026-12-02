@@ -113,9 +113,12 @@ static std::optional<GuestExecutionRange> QueryGuestExecutableMemory(void* conte
     VAddr range_start{};
     VAddr range_end{};
     u32 protection{};
-    if (memory->QueryProtection(address, &range_start, &range_end, &protection) != ORBIS_OK ||
-        (protection & static_cast<u32>(MemoryProt::CpuExec)) == 0 ||
-        (protection & static_cast<u32>(MemoryProt::CpuWrite)) != 0) {
+    const s32 qres = memory->QueryProtection(address, &range_start, &range_end, &protection);
+    if (qres != ORBIS_OK || (protection & static_cast<u32>(MemoryProt::CpuExec)) == 0) {
+        LOG_WARNING(Core_Linker,
+                    "FEX QueryGuestExecutableMemory REJECT addr={:#x} qres={:#x} "
+                    "range=[{:#x},{:#x}) prot={:#x}",
+                    address, qres, range_start, range_end, protection);
         return std::nullopt;
     }
     const auto begin = static_cast<std::uintptr_t>(range_start);
@@ -123,10 +126,11 @@ static std::optional<GuestExecutionRange> QueryGuestExecutableMemory(void* conte
     if (begin == 0 || end <= begin) {
         return std::nullopt;
     }
-    if (!SealGuestExecutableMemory(*memory, begin, end - begin)) {
+    const bool writable = (protection & static_cast<u32>(MemoryProt::CpuWrite)) != 0;
+    if (!writable && !SealGuestExecutableMemory(*memory, begin, end - begin)) {
         return std::nullopt;
     }
-    return GuestExecutionRange{begin, end - begin, true, false};
+    return GuestExecutionRange{begin, end - begin, true, writable};
 }
 
 static void ReportGuestHleFailure(void*, const GuestCpu::HleCallFailure& failure) {
@@ -483,7 +487,31 @@ Linker::GuestFunctionResult Linker::RunGuestMain(EntryParams* params) {
     if (const auto* failure = std::get_if<GuestExecutionFailure>(&result)) {
         return *failure;
     }
-    return std::get<GuestExecutionState>(result).Gpr[0];
+    const auto& state = std::get<GuestExecutionState>(result);
+    LOG_CRITICAL(Core_Linker,
+                 "FEX RunGuestMain exited: rip={:#x} rsp={:#x} rax={:#x} rbx={:#x} rcx={:#x} "
+                 "rdx={:#x} rsi={:#x} rdi={:#x} rbp={:#x}",
+                 state.Rip, state.Rsp, state.Gpr[0], state.Gpr[3], state.Gpr[1], state.Gpr[2],
+                 state.Gpr[6], state.Gpr[7], state.Gpr[5]);
+    VAddr sp_start{};
+    VAddr sp_end{};
+    u32 sp_prot{};
+    if (state.Rsp != 0 &&
+        memory->QueryProtection(state.Rsp, &sp_start, &sp_end, &sp_prot) == ORBIS_OK &&
+        (sp_prot & static_cast<u32>(MemoryProt::CpuRead)) != 0) {
+        const auto* sp = reinterpret_cast<const u64*>(state.Rsp);
+        for (int i = 0; i < 6 && (state.Rsp + (i + 1) * sizeof(u64)) <= sp_end; ++i) {
+            const u64 val = sp[i];
+            const auto* mod = FindByAddress(val);
+            if (mod != nullptr) {
+                LOG_CRITICAL(Core_Linker, "  stack[+{:#x}] = {:#x} ({} + {:#x})", i * 8, val,
+                             mod->name, val - mod->GetBaseAddress());
+            } else {
+                LOG_CRITICAL(Core_Linker, "  stack[+{:#x}] = {:#x}", i * 8, val);
+            }
+        }
+    }
+    return state.Gpr[0];
 }
 #endif
 
