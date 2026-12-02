@@ -14,10 +14,9 @@ if [[ ! -f "$font_embed_source" ]]; then
 fi
 /bin/mkdir -p "$build_dir" "$stage_dir" "$host_tools_dir"
 
-for tool in cmake ninja clang clang++ readelf aarch64-linux-gnu-strip protoc; do
+for tool in cmake ninja clang clang++ readelf aarch64-linux-gnu-strip; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }
 done
-host_protoc=$(command -v protoc)
 host_glslang=$(command -v glslang || command -v glslangValidator || true)
 test -n "$host_glslang" || { echo "glslang or glslangValidator is required (install glslang-tools)" >&2; exit 1; }
 
@@ -31,6 +30,35 @@ clang++ -std=c++23 \
   -Wl,--build-id=sha1 \
   "$font_embed_source" -o "$host_font_embed"
 test -x "$host_font_embed"
+
+host_protoc_src="$host_tools_dir/protoc-src"
+host_protoc_build="$host_tools_dir/protoc-build"
+host_protoc="$host_protoc_build/protobuf/protoc"
+if [[ ! -x "$host_protoc" ]]; then
+  mkdir -p "$host_protoc_src"
+  cat >"$host_protoc_src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.22)
+project(host_protoc LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_subdirectory("${project_root}/externals/abseil-cpp" abseil-cpp EXCLUDE_FROM_ALL)
+set(protobuf_BUILD_TESTS OFF CACHE INTERNAL "")
+set(protobuf_BUILD_EXAMPLES OFF CACHE INTERNAL "")
+set(protobuf_BUILD_PROTOC_BINARIES ON CACHE INTERNAL "")
+set(protobuf_INSTALL OFF CACHE INTERNAL "")
+set(protobuf_WITH_ZLIB OFF CACHE INTERNAL "")
+set(protobuf_BUILD_SHARED_LIBS OFF CACHE INTERNAL "")
+set(protobuf_LOCAL_DEPENDENCIES_ONLY ON CACHE INTERNAL "")
+set(protobuf_FORCE_FETCH_DEPENDENCIES OFF CACHE INTERNAL "")
+add_subdirectory("${project_root}/externals/protobuf" protobuf EXCLUDE_FROM_ALL)
+EOF
+  cmake -S "$host_protoc_src" -B "$host_protoc_build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++
+  cmake --build "$host_protoc_build" --target protoc
+fi
+test -x "$host_protoc"
 sdl_patch="$project_root/runtime/patches/sdl3-embedded-x11.patch"
 if git -C "$project_root/externals/sdl3" apply --check "$sdl_patch" 2>/dev/null; then
   git -C "$project_root/externals/sdl3" apply "$sdl_patch"
