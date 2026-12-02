@@ -34,9 +34,10 @@ struct UTF {
 } // namespace fmt
 
 template <>
-struct fmt::formatter<fmt::UTF<std::string_view>, char> : formatter<std::string_view> {
+struct fmt::formatter<fmt::UTF<std::string_view>, char> : formatter<fmt::string_view> {
     template <typename FormatContext>
     auto format(const UTF<std::string_view>& wrapper, FormatContext& ctx) const {
-        return formatter<std::string_view>::format(wrapper.data, ctx);
+        return formatter<fmt::string_view>::format(
+            fmt::string_view(wrapper.data.data(), wrapper.data.size()), ctx);
     }
 };

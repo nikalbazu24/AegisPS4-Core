@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
+#include "common/arch.h"
+#ifdef ARCH_X86_64
 #include <xbyak/xbyak.h>
+#endif
 
 #include "common/logging/log.h"
 #include "core/aerolib/aerolib.h"
@@ -19,6 +23,7 @@ namespace Core::AeroLib {
 // This works by constructing a minimal trampoline for each new stub which then jumps to a common
 // handler with its index provided as a parameter so nid info can be found
 
+#ifdef ARCH_X86_64
 struct StubEntry {
     const NidEntry* nid = nullptr;
     std::string nid_unknown;
@@ -70,5 +75,15 @@ u64 GetStub(const char* nid) {
     g_stub_entries.push_back(std::move(e));
     return reinterpret_cast<u64>(g_stub_entries.back().code->getCode());
 }
+#else
+static u64 PS4_SYSV_ABI UnresolvedArm64Stub() {
+    LOG_ERROR(Core, "Unresolved AeroLib stub called on non-x86 host, returning zero");
+    return 0;
+}
+
+u64 GetStub(const char*) {
+    return reinterpret_cast<u64>(&UnresolvedArm64Stub);
+}
+#endif
 
 } // namespace Core::AeroLib

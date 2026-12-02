@@ -11,7 +11,7 @@
 #include "core/libraries/videoout/videoout_error.h"
 #include "imgui/renderer/imgui_core.h"
 #ifdef ENABLE_BACHATA_RUNTIME
-#include "platform/bachata/runtime_telemetry.h"
+#include "platform/bachata/runtime_client.h"
 #endif
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"

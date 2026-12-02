@@ -41,6 +41,7 @@
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/libs.h"
+#include "core/memory/kernel.h"
 #include "core/tls.h"
 #include "font_error.h"
 #ifdef SHADPS4_ENABLE_FEX_GUEST_CPU

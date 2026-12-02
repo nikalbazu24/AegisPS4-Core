@@ -18,6 +18,8 @@ for tool in cmake ninja clang clang++ readelf aarch64-linux-gnu-strip protoc; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }
 done
 host_protoc=$(command -v protoc)
+host_glslang=$(command -v glslang || command -v glslangValidator || true)
+test -n "$host_glslang" || { echo "glslang or glslangValidator is required (install glslang-tools)" >&2; exit 1; }
 
 llvm_ar=$(command -v llvm-ar-21 || command -v llvm-ar)
 llvm_ranlib=$(command -v llvm-ranlib-21 || command -v llvm-ranlib)
@@ -77,6 +79,7 @@ cmake -S "$project_root" -B "$build_dir" -G Ninja \
   -DXEXT_LIB:FILEPATH="$arm64_xext_lib" \
   -DIMGUI_FONT_EMBED_EXECUTABLE="$host_font_embed" \
   -DHOST_PROTOC_EXECUTABLE="$host_protoc" \
+  -DHOST_GLSLANG_EXECUTABLE="$host_glslang" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
   -DCMAKE_AR="$llvm_ar" \

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <queue>
+#include <string_view>
 
 #include "common/logging/log.h"
 

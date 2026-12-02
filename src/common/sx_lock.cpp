@@ -4,12 +4,25 @@
 // SPDX-FileCopyrightText: 2001 Jason Evans <jasone@freebsd.org>
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "common/arch.h"
+#ifdef ARCH_X86_64
 #include <xmmintrin.h>
+#endif
 #include "common/assert.h"
 #include "common/sx_lock.h"
 
 constexpr u32 ASX_RETRIES = 10;
 constexpr u32 ASX_LOOPS = 64;
+
+namespace {
+inline void CpuPause() {
+#ifdef ARCH_X86_64
+    _mm_pause();
+#elif defined(ARCH_ARM64)
+    asm volatile("yield" ::: "memory");
+#endif
+}
+} // namespace
 
 namespace Common {
 
@@ -62,7 +75,7 @@ void SxLock::xlock_hard(u64 tid) {
                 if (!(x & Shared) || !Sharers()) {
                     break;
                 }
-                _mm_pause();
+                CpuPause();
             }
             if (i != ASX_LOOPS) {
                 continue;

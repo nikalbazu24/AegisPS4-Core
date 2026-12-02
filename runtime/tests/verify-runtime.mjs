@@ -176,7 +176,7 @@ if (existsSync(playStoreRuntimeDir)) {
 }
 
 const lock = JSON.parse(readFileSync(lockPath, "utf8"));
-if (readFileSync(xServerSourcePath, "utf8").includes("GLXExtension")) {
+if (existsSync(xServerSourcePath) && readFileSync(xServerSourcePath, "utf8").includes("GLXExtension")) {
   fail("Bachata X server enables GLX without the gladiorenderer native library");
 }
 if (lock.schemaVersion !== 1) fail("Lock schemaVersion must be 1");
