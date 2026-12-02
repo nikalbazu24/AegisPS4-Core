@@ -85,7 +85,7 @@ int ThreadState::CreateStack(PthreadAttr* attr) {
         // region overlaps Android host stacks and is not 1:1 under FEX.
         thread_list_lock.unlock();
         ret = memory->MapMemory(&stackaddr, stacksize + guardsize, Core::MemoryProt::CpuReadWrite,
-                                Core::MemoryMapFlags::Stack | Core::MemoryMapFlags::Anon, -1, 0,
+                                Core::MemoryMapFlags::Anon, -1, 0,
                                 "pthread_stack");
         ASSERT_MSG(ret == 0, "Unable to map FEX-safe stack memory");
         if (guardsize != 0) {
