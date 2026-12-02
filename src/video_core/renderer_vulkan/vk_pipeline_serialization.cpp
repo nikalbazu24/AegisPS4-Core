@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdlib>
+
 #include "common/serdes.h"
 #include "core/emulator_settings.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
@@ -307,8 +309,11 @@ void PipelineCache::WarmUp() {
     }
 
 #ifdef ENABLE_BACHATA_RUNTIME
-    // Cached Shader::Info / pipeline keys can embed guest pointers. Compile on demand under FEX.
-    return;
+    const char* warmup_env = std::getenv("AEGIS_ENABLE_PIPELINE_WARMUP");
+    if (!warmup_env || warmup_env[0] != '1') {
+        // Default safe skip unless explicitly enabled by AegisPS4 Android warmup pass.
+        return;
+    }
 #endif
 
     Storage::DataBase::Instance().Open();
@@ -370,9 +375,15 @@ void PipelineCache::WarmUp() {
 
             if (result) {
                 ++num_pipelines;
+                if ((num_pipelines % 16) == 0) {
+                    LOG_INFO(Render, "[AEGIS_SHADER_WARMUP] compiled={} total={}",
+                             num_pipelines, num_total_pipelines);
+                }
             }
         });
 
+    LOG_INFO(Render, "[AEGIS_SHADER_WARMUP] compiled={} total={}", num_pipelines,
+             num_total_pipelines);
     LOG_INFO(Render, "Preloaded {} pipelines", num_pipelines);
     if (num_total_pipelines > num_pipelines) {
         LOG_WARNING(Render, "{} stale pipelines were found. Consider re-generating the cache",
