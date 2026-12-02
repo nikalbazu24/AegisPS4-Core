@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <ctime>
+#include <mutex>
 #include <thread>
 
+#include "common/arch.h"
 #include "common/assert.h"
 #include "common/native_clock.h"
 #include "common/thread.h"
@@ -643,3 +645,37 @@ void RegisterTime(Core::Loader::SymbolsResolver* sym) {
 }
 
 } // namespace Libraries::Kernel
+
+#ifndef ARCH_X86_64
+namespace Core {
+
+static u64 s_guest_tsc_multiplier = u64{1} << GuestTscMultiplierShift;
+
+void UpdateGuestTscMultiplier() {
+    const u64 guest_freq = Libraries::Kernel::sceKernelGetTscFrequency();
+    const u64 host_freq = Common::NativeClock{}.GetTscFrequency();
+    if (host_freq != 0 && guest_freq != 0) {
+#ifdef __SIZEOF_INT128__
+        const auto scaled = static_cast<unsigned __int128>(guest_freq) << GuestTscMultiplierShift;
+        s_guest_tsc_multiplier = static_cast<u64>(scaled / host_freq);
+#else
+        s_guest_tsc_multiplier =
+            Common::MultiplyAndDivide64(guest_freq, u64{1} << GuestTscMultiplierShift, host_freq);
+#endif
+    } else {
+        s_guest_tsc_multiplier = u64{1} << GuestTscMultiplierShift;
+    }
+}
+
+const u64* GetGuestTscMultiplierPtr() {
+    static std::once_flag flag;
+    std::call_once(flag, [] { UpdateGuestTscMultiplier(); });
+    return &s_guest_tsc_multiplier;
+}
+
+u64 GetGuestTscMultiplier() {
+    return *GetGuestTscMultiplierPtr();
+}
+
+} // namespace Core
+#endif
