@@ -191,7 +191,7 @@ public:
         VAddr mapped{};
         const auto result =
             memory.MapMemory(&mapped, size, MemoryProt::CpuReadWrite,
-                             MemoryMapFlags::Anon | MemoryMapFlags::Stack, -1, 0, name);
+                             MemoryMapFlags::Anon, -1, 0, name);
         if (result == ORBIS_OK) {
             base = mapped;
         } else {
