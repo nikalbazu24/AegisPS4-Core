@@ -647,6 +647,18 @@ Frame* Presenter::PrepareLastFrame() {
 }
 
 static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat format) {
+#ifdef ENABLE_BACHATA_RUNTIME
+    // The embedded X11 server's DRI3 path exposes the guest frame with the opposite R/B
+    // memory order from desktop WSI. Compensate in the sampled image view.
+    switch (format) {
+    case Libraries::VideoOut::PixelFormat::A8B8G8R8Srgb:
+        return vk::Format::eB8G8R8A8Srgb;
+    case Libraries::VideoOut::PixelFormat::A8R8G8B8Srgb:
+        return vk::Format::eR8G8B8A8Srgb;
+    default:
+        break;
+    }
+#endif
     switch (format) {
     case Libraries::VideoOut::PixelFormat::A8B8G8R8Srgb:
         return vk::Format::eR8G8B8A8Srgb;
@@ -1110,12 +1122,20 @@ Frame* Presenter::GetRenderFrame() {
 
     // Wait for the presentation to be finished so all frame resources are free
     while (wait() != vk::Result::eSuccess) {
+#ifdef ENABLE_BACHATA_RUNTIME
+        if (result == vk::Result::eErrorDeviceLost) {
+            LOG_CRITICAL(Render_Vulkan, "Device lost during waiting for a frame (GetRenderFrame)");
+            break;
+        }
+#else
         ASSERT_MSG(result != vk::Result::eErrorDeviceLost,
                    "Device lost during waiting for a frame");
+#endif
         // Retry if the waiting times out
         if (result == vk::Result::eTimeout) {
             continue;
         }
+        break;
     }
 
     if (frame->width != expected_frame_width || frame->height != expected_frame_height ||

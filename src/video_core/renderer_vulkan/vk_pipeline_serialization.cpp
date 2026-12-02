@@ -306,6 +306,11 @@ void PipelineCache::WarmUp() {
         return;
     }
 
+#ifdef ENABLE_BACHATA_RUNTIME
+    // Cached Shader::Info / pipeline keys can embed guest pointers. Compile on demand under FEX.
+    return;
+#endif
+
     Storage::DataBase::Instance().Open();
 
     // Check if cache is compatible

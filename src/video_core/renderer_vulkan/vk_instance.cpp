@@ -756,6 +756,11 @@ void Instance::CollectImageFormatInfo() {
     LOG_INFO(Render_Vulkan, "Block Texel View support: {}",
              supports_block_texel_view ? "Yes" : "No");
 
+#ifdef ENABLE_BACHATA_RUNTIME
+    // Remaining checks only produce diagnostics; skip on Android/Vortek/Turnip startup.
+    return;
+#endif
+
     // Check and log format support details.
     for (const auto& format : LiverpoolToVK::SurfaceFormats()) {
         if (!IsFormatSupported(format.vk_format, format.flags)) {
@@ -780,6 +785,10 @@ void Instance::CollectImageFormatInfo() {
 }
 
 void Instance::CollectToolingInfo() const {
+#ifdef ENABLE_BACHATA_RUNTIME
+    // Tool metadata is diagnostic-only and can block on mobile Vulkan ICDs.
+    return;
+#endif
     if (driver_id == vk::DriverId::eAmdProprietary ||
         driver_id == vk::DriverId::eIntelProprietaryWindows) {
         // AMD: Causes issues with Reshade.
