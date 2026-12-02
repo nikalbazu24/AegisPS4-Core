@@ -10,6 +10,9 @@
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
 #include "imgui/renderer/imgui_core.h"
+#ifdef ENABLE_BACHATA_RUNTIME
+#include "platform/bachata/runtime_telemetry.h"
+#endif
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 
@@ -239,6 +242,9 @@ void VideoOutDriver::Flip(const Request& req) {
 
     // Present the frame.
     presenter->Present(req.frame);
+#ifdef ENABLE_BACHATA_RUNTIME
+    Platform::Bachata::ReportPresentedFrame();
+#endif
 
     // Update flip status.
     auto* port = req.port;

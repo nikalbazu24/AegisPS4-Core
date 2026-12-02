@@ -358,11 +358,15 @@ s32 PS4_SYSV_ABI sceAudioOutInit() {
         return ORBIS_AUDIO_OUT_ERROR_ALREADY_INIT;
     }
 
+#ifdef ENABLE_BACHATA_RUNTIME
+    audio = std::make_unique<BachataAudioOut>();
+#else
     if (EmulatorSettings.GetAudioBackend() == AudioBackend::OpenAL) {
         audio = std::make_unique<OpenALAudioOut>();
     } else {
         audio = std::make_unique<SDLAudioOut>();
     }
+#endif
 
     LOG_INFO(Lib_AudioOut, "Audio system initialized");
     return ORBIS_OK;
@@ -1555,7 +1559,19 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceAudioOutMasteringSetParam);
     LIB_FUNCTION("RVWtUgoif5o", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutMasteringTerm);
     LIB_FUNCTION("-LXhcGARw3k", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutMbusInit);
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    LIB_FUNCTION("ekNvsT22rsY", "libSceAudioOut", 1, "libSceAudioOut",
+                 (+[](UserService::OrbisUserServiceUserId user_id, OrbisAudioOutPort port_type,
+                      s32 index, u32 length, u32 sample_rate, u32 param_raw) PS4_SYSV_ABI -> s32 {
+                     OrbisAudioOutParamExtendedInformation param_type{};
+                     static_assert(sizeof(param_type) == sizeof(param_raw));
+                     std::memcpy(&param_type, &param_raw, sizeof(param_type));
+                     return sceAudioOutOpen(user_id, port_type, index, length, sample_rate,
+                                            param_type);
+                 }));
+#else
     LIB_FUNCTION("ekNvsT22rsY", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOpen);
+#endif
     LIB_FUNCTION("qLpSK75lXI4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOpenEx);
     LIB_FUNCTION("QOQtbeDqsT4", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOutput);
     LIB_FUNCTION("w3PdaSTSwGE", "libSceAudioOut", 1, "libSceAudioOut", sceAudioOutOutputs);

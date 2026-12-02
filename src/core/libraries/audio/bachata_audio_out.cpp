@@ -61,6 +61,14 @@ public:
                            std::memory_order_relaxed);
     }
 
+    u32 GetOutputChannels() const override {
+        return 2;
+    }
+
+    bool SharesMainDevice() const override {
+        return false;
+    }
+
 private:
     std::optional<Platform::Bachata::AudioTransport> transport;
     std::uint32_t buffer_frames;

@@ -9,6 +9,10 @@
 #include <queue>
 #include "common/singleton.h"
 #include "core/emulator_settings.h"
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+#include "core/guest_cpu/guest_callback.h"
+#include "core/memory/kernel.h"
+#endif
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_manager.h"
@@ -125,6 +129,26 @@ struct UserServiceEventCallbackEntry {
 
 static std::mutex g_user_service_callbacks_mutex;
 static std::vector<UserServiceEventCallbackEntry> g_user_service_callbacks;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+static OrbisUserServiceEvent* g_guest_event_slot = nullptr;
+
+static OrbisUserServiceEvent* GuestEventSlot() {
+    if (g_guest_event_slot != nullptr) {
+        return g_guest_event_slot;
+    }
+    auto* memory = Core::Memory::Instance();
+    VAddr mapped = 0;
+    const s32 result =
+        memory->MapMemory(&mapped, 0x1000, Core::MemoryProt::CpuReadWrite,
+                          Core::MemoryMapFlags::Anon, -1, 0, "HLE UserService event");
+    if (result != ORBIS_OK || mapped == 0) {
+        LOG_ERROR(Lib_UserService, "Failed to map guest event slot: {}", result);
+        return nullptr;
+    }
+    g_guest_event_slot = reinterpret_cast<OrbisUserServiceEvent*>(mapped);
+    return g_guest_event_slot;
+}
+#endif
 
 void AddUserServiceEvent(const OrbisUserServiceEvent e) {
     LOG_DEBUG(Lib_UserService, "Event added to queue: {} {}", (u8)e.event, e.userId);
@@ -137,6 +161,18 @@ void AddUserServiceEvent(const OrbisUserServiceEvent e) {
     }
     for (const auto& cb : callbacks) {
         if (cb.func != nullptr) {
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+            if (Core::GuestCpu::IsGuestFunctionAddress(reinterpret_cast<const void*>(cb.func))) {
+                OrbisUserServiceEvent* slot = GuestEventSlot();
+                if (slot != nullptr) {
+                    *slot = e;
+                    Core::GuestCpu::RunGuestFunctionOrAbort(reinterpret_cast<const void*>(cb.func),
+                                                            "sceUserServiceEventCallback", slot,
+                                                            cb.userdata);
+                }
+                continue;
+            }
+#endif
             cb.func(&e, cb.userdata);
         }
     }

@@ -20,6 +20,9 @@
 #include "core/tls.h"
 #include "core/user_manager.h"
 #include "core/user_settings.h"
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+#include "core/guest_cpu/guest_callback.h"
+#endif
 
 namespace Libraries::Np::NpManager {
 
@@ -900,6 +903,21 @@ static s32 UnregisterStateCallbackAById(s32 callback_id) {
     return ORBIS_OK;
 }
 
+template <typename Fn, typename... Args>
+static void InvokeNpStateGuestCallback(Fn func, std::string_view label, Args... args) {
+    if (func == nullptr) {
+        return;
+    }
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (Core::GuestCpu::IsGuestFunctionAddress(reinterpret_cast<const void*>(func))) {
+        Core::GuestCpu::RunGuestFunctionOrAbort(reinterpret_cast<const void*>(func), label,
+                                                args...);
+        return;
+    }
+#endif
+    func(args...);
+}
+
 static void DispatchPendingNpStateCallbacks() {
     std::deque<PendingNpStateEvent> pending_events;
     LegacyNpStateCallback legacy_callback{};
@@ -935,9 +953,9 @@ static void DispatchPendingNpStateCallbacks() {
 
     for (auto& event : pending_events) {
         if (legacy_callback.func != nullptr) {
-            legacy_callback.func(event.user_id, event.state,
-                                 event.has_np_id ? &event.np_id : nullptr,
-                                 legacy_callback.userdata);
+            InvokeNpStateGuestCallback(legacy_callback.func, "NpStateCallback", event.user_id,
+                                       event.state, event.has_np_id ? &event.np_id : nullptr,
+                                       legacy_callback.userdata);
         }
 
         for (const auto& entry : callbacks) {
@@ -946,18 +964,21 @@ static void DispatchPendingNpStateCallbacks() {
             }
 
             if (entry.func != nullptr) {
-                entry.func(event.user_id, event.state, entry.userdata);
+                InvokeNpStateGuestCallback(entry.func, "NpStateCallbackA", event.user_id,
+                                           event.state, entry.userdata);
             }
         }
 
         if (toolkit_callback.func != nullptr) {
-            toolkit_callback.func(event.user_id, event.state, toolkit_callback.userdata);
+            InvokeNpStateGuestCallback(toolkit_callback.func, "NpStateCallbackForToolkit",
+                                       event.user_id, event.state, toolkit_callback.userdata);
         }
     }
 
     // Reachability callback fires only on a change, after the state callbacks.
     for (const auto& [user_id, reach] : reachability_changes) {
-        reachability_callback.func(user_id, reach, reachability_callback.userdata);
+        InvokeNpStateGuestCallback(reachability_callback.func, "NpReachabilityStateCallback",
+                                   user_id, reach, reachability_callback.userdata);
     }
 }
 

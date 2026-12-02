@@ -49,4 +49,11 @@ public:
     std::unique_ptr<PortBackend> Open(PortOut& port) override;
 };
 
+#ifdef ENABLE_BACHATA_RUNTIME
+class BachataAudioOut final : public AudioOutBackend {
+public:
+    std::unique_ptr<PortBackend> Open(PortOut& port) override;
+};
+#endif
+
 } // namespace Libraries::AudioOut

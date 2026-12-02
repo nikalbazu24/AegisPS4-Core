@@ -1,16 +1,38 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstring>
 #include "core/libraries/avplayer/avplayer_common.h"
 #include "core/libraries/avplayer/avplayer_error.h"
 #include "core/libraries/avplayer/avplayer_impl.h"
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+#include "core/guest_cpu/guest_callback.h"
+#endif
 
 namespace Libraries::AvPlayer {
+
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+template <typename Callback>
+const void* CallbackAddress(Callback callback) {
+    return reinterpret_cast<const void*>(callback);
+}
+
+template <typename Callback>
+bool IsGuestCallback(Callback callback) {
+    return Core::GuestCpu::IsGuestFunctionAddress(CallbackAddress(callback));
+}
+#endif
 
 void* PS4_SYSV_ABI AvPlayer::Allocate(void* handle, u32 alignment, u32 size) {
     const auto* const self = reinterpret_cast<AvPlayer*>(handle);
     const auto allocate = self->m_init_data_original.memory_replacement.allocate;
     const auto ptr = self->m_init_data_original.memory_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(allocate)) {
+        return reinterpret_cast<void*>(Core::GuestCpu::RunGuestFunctionOrAbort(
+            CallbackAddress(allocate), "AvPlayer allocate", ptr, alignment, size));
+    }
+#endif
     return allocate(ptr, alignment, size);
 }
 
@@ -18,6 +40,13 @@ void PS4_SYSV_ABI AvPlayer::Deallocate(void* handle, void* memory) {
     const auto* const self = reinterpret_cast<AvPlayer*>(handle);
     const auto deallocate = self->m_init_data_original.memory_replacement.deallocate;
     const auto ptr = self->m_init_data_original.memory_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(deallocate)) {
+        Core::GuestCpu::RunGuestFunctionOrAbort(CallbackAddress(deallocate), "AvPlayer deallocate",
+                                                ptr, memory);
+        return;
+    }
+#endif
     return deallocate(ptr, memory);
 }
 
@@ -25,6 +54,12 @@ void* PS4_SYSV_ABI AvPlayer::AllocateTexture(void* handle, u32 alignment, u32 si
     const auto* const self = reinterpret_cast<AvPlayer*>(handle);
     const auto allocate = self->m_init_data_original.memory_replacement.allocate_texture;
     const auto ptr = self->m_init_data_original.memory_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(allocate)) {
+        return reinterpret_cast<void*>(Core::GuestCpu::RunGuestFunctionOrAbort(
+            CallbackAddress(allocate), "AvPlayer allocate texture", ptr, alignment, size));
+    }
+#endif
     return allocate(ptr, alignment, size);
 }
 
@@ -32,6 +67,13 @@ void PS4_SYSV_ABI AvPlayer::DeallocateTexture(void* handle, void* memory) {
     const auto* const self = reinterpret_cast<AvPlayer*>(handle);
     const auto deallocate = self->m_init_data_original.memory_replacement.deallocate_texture;
     const auto ptr = self->m_init_data_original.memory_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(deallocate)) {
+        Core::GuestCpu::RunGuestFunctionOrAbort(CallbackAddress(deallocate),
+                                                "AvPlayer deallocate texture", ptr, memory);
+        return;
+    }
+#endif
     return deallocate(ptr, memory);
 }
 
@@ -41,6 +83,24 @@ int PS4_SYSV_ABI AvPlayer::OpenFile(void* handle, const char* filename) {
 
     const auto open = self->m_init_data_original.file_replacement.open;
     const auto ptr = self->m_init_data_original.file_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(open)) {
+        const auto name_len = static_cast<u32>((filename ? std::strlen(filename) : 0) + 1);
+        void* guest_name = Allocate(handle, 1, name_len);
+        if (guest_name == nullptr) {
+            return -1;
+        }
+        if (filename != nullptr) {
+            std::memcpy(guest_name, filename, name_len);
+        } else {
+            static_cast<char*>(guest_name)[0] = '\0';
+        }
+        const auto fd = static_cast<int>(Core::GuestCpu::RunGuestFunctionOrAbort(
+            CallbackAddress(open), "AvPlayer open", ptr, guest_name));
+        Deallocate(handle, guest_name);
+        return fd;
+    }
+#endif
     return open(ptr, filename);
 }
 
@@ -50,6 +110,12 @@ int PS4_SYSV_ABI AvPlayer::CloseFile(void* handle) {
 
     const auto close = self->m_init_data_original.file_replacement.close;
     const auto ptr = self->m_init_data_original.file_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(close)) {
+        return static_cast<int>(
+            Core::GuestCpu::RunGuestFunctionOrAbort(CallbackAddress(close), "AvPlayer close", ptr));
+    }
+#endif
     return close(ptr);
 }
 
@@ -59,6 +125,22 @@ int PS4_SYSV_ABI AvPlayer::ReadOffsetFile(void* handle, u8* buffer, u64 position
 
     const auto read_offset = self->m_init_data_original.file_replacement.read_offset;
     const auto ptr = self->m_init_data_original.file_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(read_offset)) {
+        void* guest_buf = Allocate(handle, 16, length);
+        if (guest_buf == nullptr) {
+            return 0;
+        }
+        const auto bytes_read = static_cast<int>(Core::GuestCpu::RunGuestFunctionOrAbort(
+            CallbackAddress(read_offset), "AvPlayer read offset", ptr, guest_buf, position,
+            length));
+        if (bytes_read > 0) {
+            std::memcpy(buffer, guest_buf, static_cast<std::size_t>(bytes_read));
+        }
+        Deallocate(handle, guest_buf);
+        return bytes_read;
+    }
+#endif
     return read_offset(ptr, buffer, position, length);
 }
 
@@ -68,6 +150,11 @@ u64 PS4_SYSV_ABI AvPlayer::SizeFile(void* handle) {
 
     const auto size = self->m_init_data_original.file_replacement.size;
     const auto ptr = self->m_init_data_original.file_replacement.object_ptr;
+#ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    if (IsGuestCallback(size)) {
+        return Core::GuestCpu::RunGuestFunctionOrAbort(CallbackAddress(size), "AvPlayer size", ptr);
+    }
+#endif
     return size(ptr);
 }
 
