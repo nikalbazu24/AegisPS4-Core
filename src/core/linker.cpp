@@ -831,7 +831,9 @@ void Linker::Relocate(Module* module) {
                 UNREACHABLE_MSG("Unknown bind type {}", sym_bind);
             }
 #ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
-            if (rel_sym_type == Loader::SymbolType::Function && symrec.hle_adapter != nullptr) {
+            if ((rel_sym_type == Loader::SymbolType::Function ||
+                 rel_sym_type == Loader::SymbolType::NoType) &&
+                symrec.hle_adapter != nullptr) {
                 if (m_hle_veneers == nullptr) {
                     m_hle_veneers = std::make_unique<GuestCpu::HleVeneerAllocator>();
                 }
@@ -921,7 +923,7 @@ bool Linker::Resolve(const std::string& name, Loader::SymbolType sym_type, Modul
         return_info->symbol.nidName = aeronid ? aeronid->name : "Unknown object";
         return_info->virtual_address = 0;
 #ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
-    } else if (sym_type == Loader::SymbolType::Function) {
+    } else {
         return_info->symbol.name = aeronid ? aeronid->name : "Unknown function";
         return_info->symbol.nidName = return_info->symbol.name;
         return_info->virtual_address = 0;
@@ -936,10 +938,12 @@ bool Linker::Resolve(const std::string& name, Loader::SymbolType sym_type, Modul
         if (library->name == "libSceFios2" && return_info->symbol.nidName == "sceFiosInitialize") {
             Libraries::SysModule::g_need_scelibc = true;
         }
-        LOG_WARNING(Core_Linker, "FEX: unresolved HLE {} uses temporary ENOSYS fallback",
-                    return_info->symbol.nidName);
+        LOG_WARNING(Core_Linker, "FEX: unresolved HLE {} ({}) uses stub veneer (type={})",
+                    return_info->symbol.nidName, sr.name,
+                    Loader::SymbolsResolver::SymbolTypeToS(sym_type));
         return false;
-#endif
+    }
+#else
     } else if (aeronid) {
         return_info->symbol.nidName = aeronid->name;
         return_info->virtual_address = AeroLib::GetStub(aeronid->nid);
@@ -947,6 +951,7 @@ bool Linker::Resolve(const std::string& name, Loader::SymbolType sym_type, Modul
         return_info->virtual_address = AeroLib::GetStub(sr.name.c_str());
         return_info->symbol.nidName = "Unknown !!!";
     }
+#endif
     if (library->name != "libc" && library->name != "libSceFios2") {
         LOG_WARNING(Core_Linker, "Linker: Stub resolved {} as {} (lib: {}, mod: {})", sr.name,
                     return_info->symbol.nidName, library->name, module->name);
