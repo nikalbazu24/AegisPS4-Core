@@ -515,6 +515,80 @@ Linker::GuestFunctionResult Linker::RunGuestMain(EntryParams* params) {
                         code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7],
                         code[8], code[9], code[10], code[11], code[12], code[13], code[14],
                         code[15]);
+                    if (code[11] == 0xe8) {
+                        s32 rel32{};
+                        std::memcpy(&rel32, code + 12, sizeof(rel32));
+                        const VAddr callee = static_cast<VAddr>(static_cast<s64>(val) + rel32);
+                        const auto* callee_mod = FindByAddress(callee);
+                        LOG_CRITICAL(Core_Linker, "  call target = {:#x} ({} + {:#x})", callee,
+                                     callee_mod ? callee_mod->name : "?",
+                                     callee_mod ? (callee - callee_mod->GetBaseAddress()) : 0);
+                        VAddr c_start{}, c_end{};
+                        u32 c_prot{};
+                        if (memory->QueryProtection(callee, &c_start, &c_end, &c_prot) ==
+                                ORBIS_OK &&
+                            (c_prot & static_cast<u32>(MemoryProt::CpuRead)) != 0 &&
+                            callee + 16 <= c_end) {
+                            const auto* cb = reinterpret_cast<const u8*>(callee);
+                            LOG_CRITICAL(
+                                Core_Linker,
+                                "  callee[0..16]: {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} "
+                                "{:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x}",
+                                cb[0], cb[1], cb[2], cb[3], cb[4], cb[5], cb[6], cb[7], cb[8],
+                                cb[9], cb[10], cb[11], cb[12], cb[13], cb[14], cb[15]);
+                            if (cb[0] == 0xff && cb[1] == 0x25) {
+                                s32 disp32{};
+                                std::memcpy(&disp32, cb + 2, sizeof(disp32));
+                                const VAddr got_addr =
+                                    static_cast<VAddr>(static_cast<s64>(callee + 6) + disp32);
+                                VAddr g_start{}, g_end{};
+                                u32 g_prot{};
+                                u64 got_val = 0;
+                                if (memory->QueryProtection(got_addr, &g_start, &g_end, &g_prot) ==
+                                        ORBIS_OK &&
+                                    (g_prot & static_cast<u32>(MemoryProt::CpuRead)) != 0) {
+                                    std::memcpy(&got_val, reinterpret_cast<const void*>(got_addr),
+                                                sizeof(got_val));
+                                }
+                                const u64 got_off =
+                                    callee_mod ? (got_addr - callee_mod->GetBaseAddress()) : 0;
+                                LOG_CRITICAL(Core_Linker,
+                                             "  PLT GOT addr={:#x} (off={:#x}) val={:#x}", got_addr,
+                                             got_off, got_val);
+                                if (callee_mod != nullptr) {
+                                    bool matched = false;
+                                    auto* mutable_mod = const_cast<Module*>(callee_mod);
+                                    mutable_mod->ForEachRelocation([&](elf_relocation* rel, u32 idx,
+                                                                       bool is_jmp) {
+                                        if (rel->rel_offset == got_off) {
+                                            matched = true;
+                                            const auto rtype = rel->GetType();
+                                            const auto rsym = rel->GetSymbol();
+                                            const auto* symtab =
+                                                mutable_mod->dynamic_info.symbol_table;
+                                            const auto* strtab =
+                                                mutable_mod->dynamic_info.str_table;
+                                            const auto sym = symtab[rsym];
+                                            const char* sname =
+                                                strtab ? (strtab + sym.st_name) : "?";
+                                            LOG_CRITICAL(
+                                                Core_Linker,
+                                                "  GOT RELOC MATCH: is_jmp={} idx={} type={} "
+                                                "bind={} stype={} st_val={:#x} addend={:#x} "
+                                                "name='{}'",
+                                                is_jmp, idx, rtype, sym.GetBind(), sym.GetType(),
+                                                sym.st_value, rel->rel_addend, sname);
+                                        }
+                                    });
+                                    if (!matched) {
+                                        LOG_CRITICAL(Core_Linker,
+                                                     "  GOT RELOC MATCH: NONE for off={:#x}!",
+                                                     got_off);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 LOG_CRITICAL(Core_Linker, "  stack[+{:#x}] = {:#x}", i * 8, val);
