@@ -506,6 +506,16 @@ Linker::GuestFunctionResult Linker::RunGuestMain(EntryParams* params) {
             if (mod != nullptr) {
                 LOG_CRITICAL(Core_Linker, "  stack[+{:#x}] = {:#x} ({} + {:#x})", i * 8, val,
                              mod->name, val - mod->GetBaseAddress());
+                if (i == 0 && val >= mod->GetBaseAddress() + 16) {
+                    const auto* code = reinterpret_cast<const u8*>(val - 16);
+                    LOG_CRITICAL(
+                        Core_Linker,
+                        "  caller[-16..0]: {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} "
+                        "{:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x} {:02x}",
+                        code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7],
+                        code[8], code[9], code[10], code[11], code[12], code[13], code[14],
+                        code[15]);
+                }
             } else {
                 LOG_CRITICAL(Core_Linker, "  stack[+{:#x}] = {:#x}", i * 8, val);
             }
@@ -825,6 +835,11 @@ void Linker::Relocate(Module* module) {
                     module->SetRelaBit(bit_idx);
                 }
                 symbol_virtual_addr = symrec.virtual_address;
+                if (symbol_virtual_addr == 0 && symrec.hle_adapter == nullptr &&
+                    sym.st_value != 0) {
+                    symbol_virtual_addr = rel_base_virtual_addr + sym.st_value;
+                    module->SetRelaBit(bit_idx);
+                }
                 break;
             }
             default:
