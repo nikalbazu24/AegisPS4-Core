@@ -490,6 +490,55 @@ void Module::LoadModuleToMemory(u32& max_tls_index, bool is_dynamic) {
     }
 #endif
 #ifdef SHADPS4_ENABLE_FEX_GUEST_CPU
+    // Some PS4 PRX dumps (e.g. CUSA57767 Il2CppUserAssemblies.prx at +0x1218) have a 6-byte
+    // `ff 25 disp32` PLT import stub overwritten by a hardcoded 5-byte `e9 rel32` jump, leaving
+    // the 6th byte behind and jumping to an unmapped address under FEX/ASLR. When an `e9` stub
+    // sits strictly between two consecutive `ff 25` PLT stubs whose GOT slots are 16 bytes apart,
+    // restore the original `ff 25 disp32` targeting the middle GOT slot (which Linker::Relocate
+    // patches normally).
+    if (is_dynamic && info.num_segments > 0 && (info.segments[0].prot & PF_EXEC) != 0) {
+        const u64 seg0_size = info.segments[0].size;
+        const u64 scan_limit = std::min<u64>(seg0_size, 0x20000ULL);
+        u64 prev_off = 0;
+        u64 prev_got = 0;
+        bool have_prev = false;
+        u32 restored_stubs = 0;
+        for (u64 off = 8; off + 32 <= scan_limit; off += 16) {
+            auto* at = reinterpret_cast<u8*>(base_virtual_addr + off);
+            if (at[0] == 0xff && at[1] == 0x25) {
+                s32 disp{};
+                std::memcpy(&disp, at + 2, sizeof(disp));
+                prev_off = off;
+                prev_got = static_cast<u64>(static_cast<s64>(off + 6) + disp);
+                have_prev = true;
+                continue;
+            }
+            if (at[0] != 0xe9 || !have_prev || off != prev_off + 16) {
+                continue;
+            }
+            const auto* next = at + 16;
+            if (next[0] != 0xff || next[1] != 0x25) {
+                continue;
+            }
+            s32 next_disp{};
+            std::memcpy(&next_disp, next + 2, sizeof(next_disp));
+            const u64 slot = prev_got + 8;
+            const u64 next_got = static_cast<u64>(static_cast<s64>(off + 16 + 6) + next_disp);
+            if (next_got != slot + 8 || slot + 8 > aligned_base_size) {
+                continue;
+            }
+            const s32 restored_disp = static_cast<s32>(static_cast<s64>(slot) - static_cast<s64>(off + 6));
+            at[0] = 0xff;
+            at[1] = 0x25;
+            std::memcpy(at + 2, &restored_disp, sizeof(restored_disp));
+            ++restored_stubs;
+        }
+        if (restored_stubs > 0) {
+            LOG_WARNING(Core_Linker, "Restored {} clobbered PLT import stub(s) in {}",
+                        restored_stubs, name);
+        }
+    }
+
     // Upstream maps segments with CpuWrite initially so LoadSegment and MemoryPatcher can populate
     // them. FEXCore enforces W^X when validating/sealing executable ranges, so restore RX on
     // non-writable executable segments once loading and initial patching are complete.
